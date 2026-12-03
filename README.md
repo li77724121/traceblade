@@ -1,0 +1,163 @@
+# 溯刃 TraceBlade
+
+**REA 的深度静态分析 × Craft Anything 的净室重建，拧成一条可交付的逆向流水线。**
+
+一个目标进，证据链、相似度核对、中文报告、本地面板出。两个引擎各干自己最强的那一半，不做重复建设，也不假装任何一方干过它没干的事。
+
+```
+                         ┌──────────────────────────────┐
+   目标（网址 / 二进制 /  │  路由：这东西是什么？          │
+   APK / Mach-O / .NET /  │  route.mjs 只用文件头 + 目录结构│
+   WASM / 固件 / 目录）   │  判断，不猜                     │
+                         └───────────────┬──────────────┘
+                                         │
+              ┌──────────────────────────┴───────────────────────────┐
+              │                                                      │
+   ┌──────────▼───────────┐                              ┌───────────▼────────────┐
+   │  REA（274 工具）      │                              │  Craft Anything（323） │
+   │  · Ghidra/IDA 深度     │                              │  · 净室重建 + 逐宽度   │
+   │  · ObjC/Swift/Go       │                              │    像素相似度核对      │
+   │  · JS/Electron 应用图  │                              │  · 引擎安装（Ghidra/   │
+   │  · APK / PE / WASM     │                              │    JADX/apktool/adb）  │
+   │  · 每条结论带 ev_ 证据 │                              │  · 调查账本语义        │
+   └──────────┬───────────┘                              └───────────┬────────────┘
+              │        MCP over stdio（两边都原生支持）              │
+              └──────────────────────────┬───────────────────────────┘
+                                         ▼
+                         ┌──────────────────────────────┐
+                         │  统一证据账本 ~/.traceblade   │
+                         │  证据原始件 + sha256 + 限制   │
+                         └──────────────┬───────────────┘
+                                        ▼
+                    report.md / report.html / 本地面板 :7311
+```
+
+## 为什么不是「又一个逆向工具」
+
+| 能力 | 只有 REA | 只有 Craft | TraceBlade |
+|---|---|---|---|
+| Ghidra/IDA 深度原生分析（274 个工具、证据 ID） | ✅ | 部分（55 个） | 调度 + 入账 |
+| ObjC / Swift 类型与调用图 | ✅ | — | 调度 |
+| JS/Electron 静态应用图、特性追踪 | ✅ | 部分 | 调度 |
+| **净室重建 + 逐宽度像素相似度** | — | ✅ | 调度 + 门槛判定 |
+| 引擎自动安装（Ghidra/JDK/JADX/apktool/adb） | — | ✅ | 调度 |
+| **跨引擎统一证据账本（一条证据一个哈希）** | — | — | ✅ |
+| **一份中文报告 + 可浏览案件台** | — | 英文为主 | ✅ |
+| **发布前守门（密钥/个人信息/归属）** | — | — | ✅ |
+
+说白了：**REA 回答「它是什么」，Craft 回答「我能不能做出一样的东西」，TraceBlade 回答「这两件事的证据在哪、能不能对外说」。**
+
+## 安装
+
+前置：Node.js ≥ 20.11。两个引擎至少要有一个；两个都有才是完整形态。
+
+```bash
+# 1) 引擎（任选其一或都装）
+npm i -g rea-agents                    # REA，MIT
+#   Craft Anything：官方 release 的 craft-anything-cli 放进 PATH
+#   （见 github.com/storytold/craft-anything）
+
+# 2) 本工具
+git clone https://github.com/li77724121/traceblade.git
+cd traceblade && npm link
+traceblade doctor
+```
+
+`doctor` 会分别报告两个引擎、Craft 的健康检查项、以及 REA 用到的 Ghidra / Java：
+
+```
+  ✓ Craft Anything CLI        craft-anything-cli 0.6.1
+  ✓ Craft 健康                healthy · ok 16 / warn 0 / fail 0
+  ✓ Craft 引擎                ghidra、adb、jadx、apktool、chromium、lldb、java、objdump
+  ✓ REA                       7.0.0
+  ✓ Ghidra（REA 用）           ~/tools/ghidra_12.2_PUBLIC
+  ✓ Java（REA 用）             ~/Library/Application Support/craft-anything/engines/jdk/Home
+```
+
+## 五分钟上手
+
+```bash
+# 这东西是什么、该谁上
+traceblade plan https://example.org
+traceblade plan ./MyApp.app
+
+# 真跑一次深度分析，证据入账本 + 出报告
+traceblade learn ./targets/sample.apk --label 我的样本
+
+# 净室重建 + 逐宽度核对（门槛 90%）
+traceblade rebuild https://example.net "保持版式与文案结构，输出静态单页" --rounds 1 --min 90
+
+# 看结果
+traceblade serve          # http://127.0.0.1:7311
+traceblade report         # 重新生成 report.md / report.html
+```
+
+## 命令
+
+| 命令 | 作用 |
+|---|---|
+| `traceblade doctor` | 体检：两个引擎、分析器、Java/Ghidra；缺席的会说缺席 |
+| `traceblade plan <目标>` | 只路由不执行：类型、引擎、步骤、理由 |
+| `traceblade learn <目标>` | 跑真实调用链，证据落 `~/.traceblade/cases/<id>/` |
+| `traceblade rebuild <网址> <需求>` | Craft 净室重建；解析逐宽度相似度并按 `--min` 判定 |
+| `traceblade report [案件号]` | 重新渲染 `report.md` / `report.html` |
+| `traceblade serve [--port 7311]` | 本地面板：案件列表 + 单案件报告 |
+| `traceblade guard [目录]` | 发布前守门：密钥、个人信息、许可证归属 |
+| `traceblade case list` | 列出案件 |
+
+## 证据模型
+
+每个案件一个目录，任何人都能复核：
+
+```
+~/.traceblade/cases/20261203-074030-https-example-net/
+├── case.json              # 目标、类型、引擎版本、证据索引、检查、结论、限制
+├── evidence/
+│   ├── 01-rea-open_binary.json        # 引擎原始返回（完整落盘）
+│   └── 02-craft-rebuild.json
+├── report.md
+└── report.html
+```
+
+- 每条证据记：引擎、工具、耗时、成功与否、**引擎自己的证据 ID**（如 REA 的 `ev_…`）、SHA-256、以及失败时的明确限制说明。
+- 失败不隐藏：调用失败会同时进 `unknowns`，报告里单列「限制与未解」。
+
+## 已经真跑出来的数字
+
+同一台机器（Apple Silicon / 8 GB）、零 API 费用：
+
+| 目标 | 结果 |
+|---|---|
+| `example.net` 净室重建（两次独立运行） | 好的一次 **99.99%**（三档全 100%、文案 100%、4 分 17 秒）；差的一次 **92.69%**（1440/768/390 = 97%/93%/88%、文案 65%、5 分 49 秒）。两次都是 3/3 声明成立、**$0.00**。**builder 每轮输出不同，相似度会抖，所以门槛要卡**。 |
+| 原生二进制（Mach-O/ELF） | REA `open_binary` → `binary_overview` → `inspect_binary_hardening` 链路跑通并逐条入账 |
+| Craft 引擎 | ghidra / adb / jadx(1.5.6) / apktool(3.0.3) / chromium / lldb / objdump 全部识别 |
+
+> 上面这些是这套代码在开发机上的实际输出，不是宣称值。你这边的数字取决于目标与引擎版本。
+
+## 诚实的限制
+
+- **不是重写引擎**：TraceBlade 是编排层 + 账本 + 报告。深度分析能力的上限由你装的引擎版本决定。
+- **REA 原生分析要 Ghidra ≥ 12.2**：没配 `GHIDRA_INSTALL_DIR` 时，原生反编译那条链会直接标为限制，不会退化成假装分析过。
+- **固件分析在 Linux 上更完整**：本机不满足时会说明，不硬跑。
+- **动态观察（Frida 等）默认不用**：需要显式配置，且只对自有目标。
+- **相似度不是「合法性证明」**：100% 相似只说明像素像；是否允许公开，仍取决于目标站点的授权与当地法律——净室流程只降低侵权风险，不构成法律意见。
+
+## 合规与安全立场
+
+- **净室优先**：默认只观察行为与产物，不搬运目标站的专有代码、资源、字体、品牌素材。
+- **不伪造**：不生成虚假的相似度、Star、下载量、用户数。
+- **不联网外传**：所有分析在本机执行；账本只写本地磁盘；`guard` 会在发布前扫密钥与个人信息。
+- **零计费优先**：默认使用本机已登录的 agent CLI 与本地引擎，不为分析引入付费 API。
+
+## 许可证
+
+本项目 **MIT**。它不包含 REA 与 Craft Anything 的任何源代码，只通过各自的 CLI / MCP 接口调用它们：
+
+| 上游 | 许可证 | 本项目如何使用 |
+|---|---|---|
+| [morluto/rea](https://github.com/morluto/rea) | MIT | 以 `rea mcp` 子进程方式调用其 274 个工具 |
+| [storytold/craft-anything](https://github.com/storytold/craft-anything) | MIT OR Apache-2.0 | 以 `craft-anything-cli` 子进程方式调用 |
+
+详见 [NOTICE](NOTICE)。
+
+> 仅用于你有权分析的目标：自有软件、开源软件、明确授权的评测对象，以及法律允许的安全研究。

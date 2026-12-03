@@ -1,0 +1,29 @@
+TraceBlade (溯刃)
+Copyright (c) 2026 TraceBlade contributors
+Licensed under the MIT License (see LICENSE).
+
+This product orchestrates two third-party reverse-engineering engines but
+contains NO source code copied from them. It invokes their documented
+interfaces at runtime, as separate processes:
+
+1) REA (rea-agents)
+   Project: https://github.com/morluto/rea
+   Copyright (c) 2026 morluto
+   License: MIT
+   Interface used: `rea mcp` (Model Context Protocol over stdio), 274 tools.
+   Not bundled. Not modified. Installed separately by the user.
+
+2) Craft Anything
+   Project: https://github.com/storytold/craft-anything
+   Copyright: Craft Anything contributors / Learning Machines LLC
+   License: MIT OR Apache-2.0
+   Interface used: `craft-anything-cli mcp` and `craft-anything-cli rebuild`,
+   plus its engine installer. Not bundled. Not modified. Installed separately
+   by the user.
+
+Additionally, this project's clean-room workflow follows the practice described
+in Craft Anything's documentation (observe behaviour and artifacts only; do not
+copy proprietary code, assets, fonts or branding). No such practice is claimed
+as original to this project.
+
+Node.js built-in modules only. No vendored third-party source.
