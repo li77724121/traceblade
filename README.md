@@ -77,6 +77,12 @@ traceblade doctor
 ## 五分钟上手
 
 ```bash
+# 一个网址进：真实捕获 → 设计简报 → 净室重建 → 逐宽度核对 → 入账
+traceblade clone https://example.net
+
+# 只想要网页的「长什么样」：捕获 + 设计令牌，不重建（20 秒级）
+traceblade clone https://tailwindcss.com --capture-only
+
 # 这东西是什么、该谁上
 traceblade plan https://example.org
 traceblade plan ./MyApp.app
@@ -96,6 +102,7 @@ traceblade report         # 重新生成 report.md / report.html
 
 | 命令 | 作用 |
 |---|---|
+| `traceblade clone <网址>` | 一条链：拦截真实渲染 → 设计令牌/断点简报 → 净室重建 → 逐宽度核对 → 入账 |
 | `traceblade doctor` | 体检：两个引擎、分析器、Java/Ghidra；缺席的会说缺席 |
 | `traceblade plan <目标>` | 只路由不执行：类型、引擎、步骤、理由 |
 | `traceblade learn <目标>` | 跑真实调用链，证据落 `~/.traceblade/cases/<id>/` |
@@ -104,6 +111,39 @@ traceblade report         # 重新生成 report.md / report.html
 | `traceblade serve [--port 7311]` | 本地面板：案件列表 + 单案件报告 |
 | `traceblade guard [目录]` | 发布前守门：密钥、个人信息、许可证归属 |
 | `traceblade case list` | 列出案件 |
+| `traceblade case rm <案件号> --yes` | 删掉一个案件目录（需显式 `--yes`） |
+
+## 一条命令走完：clone
+
+![溯刃 clone 报告页：证据链 + 设计简报（三档截图）+ 逐宽度核对](docs/assets/clone-report.png)
+
+`learn` 解决「这东西是什么做的」，`rebuild` 解决「照着做一遍有多像」，
+`clone` 把中间缺的那一段补上：**先真的拦住一次渲染**，再从这次渲染里抽设计令牌与断点，
+最后才让 builder 重建。顺序反了就会「看着像、结构不对」。
+
+```bash
+traceblade clone https://example.net                       # 全套
+traceblade clone https://example.net --rounds 2 --min 95   # 更严的门槛、多打磨一轮
+traceblade clone https://example.net --widths 1440,390     # 只核对两档
+traceblade clone https://example.net --capture-only        # 只要捕获与简报
+```
+
+链路里每一步都会入账，失败的那一步也会留下证据和限制说明：
+
+| 段 | 工具 | 落盘 | 失败时 |
+|---|---|---|---|
+| 拦截渲染 | `web_site_open` | 证据 + `ev_…` | 报错并入账，出报告，退出码 1 |
+| 分宽度捕获 | `web_site_capture` | `capture/`（`capture.json`、`page.html`、三张截图） | 缺什么就在简报里写明缺 |
+| 设计简报 | 本地纯函数 | `capture/brief.md` + 报告第二章 | 缺令牌就写「未读到」，不猜 |
+| 净室重建 | `rebuild` | `build/` | 退出码非 0 时判定不通过 |
+| 逐宽度核对 | `rebuild_check` | 报告第三章 + 相似度条 | 低于 `--min` 记为不通过 |
+
+两个前置条件（都是 Craft Anything 的设计，不是 bug）：
+
+1. **网页工具在 `browser` 工具集里**，默认不露出；TraceBlade 会自动 `enable_toolset("browser")`。
+2. **跑代码的工具要用户点头**。没传 `--allow-run` 时 Craft 会返回 `consent_required`；
+   TraceBlade 默认替你传（`--no-allow-run` 可关掉），并且在结束时调 `web_site_close`，
+   不留无头 Chrome 进程。
 
 ## 证据模型
 
@@ -115,6 +155,11 @@ traceblade report         # 重新生成 report.md / report.html
 ├── evidence/
 │   ├── 01-rea-open_binary.json        # 引擎原始返回（完整落盘）
 │   └── 02-craft-rebuild.json
+├── capture/              # clone 才有：capture.json、page.html、brief.md、三张截图
+│   ├── capture.json
+│   ├── brief.md
+│   └── screenshot-1440.png / -768 / -390
+├── build/                # clone 才有：净室重建出来的静态站
 ├── report.md
 └── report.html
 ```
@@ -129,6 +174,9 @@ traceblade report         # 重新生成 report.md / report.html
 | 目标 | 结果 |
 |---|---|
 | `example.net` 净室重建（两次独立运行） | 好的一次 **99.99%**（三档全 100%、文案 100%、4 分 17 秒）；差的一次 **92.69%**（1440/768/390 = 97%/93%/88%、文案 65%、5 分 49 秒）。两次都是 3/3 声明成立、**$0.00**。**builder 每轮输出不同，相似度会抖，所以门槛要卡**。 |
+| `clone` 全链路（`example.net`，2026-12-03 四次独立运行） | **92.07% / 92.41% / 92.55% / 92.84%**；捕获段 8–13 秒（open 4.4–9.5 s + capture 3.6 s，三张截图、8 项大纲、11 类设计令牌），重建段 200–350 秒，每次都是 3/3 或 5/5 声明成立，**$0.00** |
+| 同一目标只跑 Craft 自身 `rebuild`（不经过捕获段，对照组） | 一次 **99.99%**（三档全 100%、文案 100%、4m17s），证明捕获段之外的 builder 波动区间很大——所以门槛必须卡，不能拿最好的一次当宣传 |
+| `clone --capture-only`（真实商业站） | `tailwindcss.com` **约 18.7 秒**（open 6.8 s + capture 11.9 s）：页高 10345 px、大纲 227 项、12 处断点（320–1536 px）、字体/字号/圆角/间距全部读到；`vercel.com` 约 13 秒（open 5.5 s + capture 7.5 s，页高 5930 px、194 项大纲） |
 | 原生二进制（Mach-O/ELF） | REA `open_binary` → `binary_overview` → `inspect_binary_hardening` 链路跑通并逐条入账 |
 | Craft 引擎 | ghidra / adb / jadx(1.5.6) / apktool(3.0.3) / chromium / lldb / objdump 全部识别 |
 

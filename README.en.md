@@ -50,6 +50,9 @@ traceblade doctor
 ## Usage
 
 ```bash
+traceblade clone https://example.net         # capture → design brief → clean-room rebuild → per-width check
+traceblade clone https://tailwindcss.com --capture-only   # capture + design tokens only (~20s)
+
 traceblade plan https://example.org          # route only, no execution
 traceblade learn ./targets/sample.apk        # real analysis, evidence into the ledger
 traceblade rebuild https://example.net "keep layout and copy structure, static single page" --rounds 1 --min 90
@@ -59,6 +62,7 @@ traceblade guard .                           # pre-publish secret / PII / attrib
 
 | Command | Purpose |
 |---|---|
+| `clone <url>` | one chain: real rendered capture → design tokens/breakpoints → clean-room rebuild → per-width check → ledger |
 | `doctor` | health of both engines, analysers, Java/Ghidra; missing halves are reported as missing |
 | `plan <target>` | classification, engines, ordered steps, rationale |
 | `learn <target>` | runs the real chain, writes `~/.traceblade/cases/<id>/` |
@@ -66,11 +70,15 @@ traceblade guard .                           # pre-publish secret / PII / attrib
 | `report [case]` | re-render `report.md` / `report.html` |
 | `serve` | local case board |
 | `guard [dir]` | secrets, personal info, license/NOTICE checks |
+| `case rm <id> --yes` | delete one case directory (explicit `--yes` required) |
 
 ## Measured on the development machine (Apple Silicon, 8 GB, $0 of API spend)
 
 | Target | Result |
 |---|---|
+| `clone` end to end (`example.net`, four independent runs) | **92.07% / 92.41% / 92.55% / 92.84%**. Capture leg 8–13 s (open 4.4–9.5 s + capture 3.6 s, three screenshots, 8 outline items, 11 token families), rebuild leg 200–350 s, **$0.00** |
+| Craft's own `rebuild` on the same target (control, no capture step) | one run hit **99.99%** (all three widths 100%, 4m17s) — builder variance is wide, which is why the gate exists |
+| `clone --capture-only` on live commercial sites | `tailwindcss.com` **~18.7 s** (open 6.8 s + capture 11.9 s): page height 10345 px, 227 outline items, 12 breakpoints (320–1536 px), fonts/sizes/radii/spacing all read. `vercel.com` ~13 s (open 5.5 s + capture 7.5 s; 5930 px, 194 items) |
 | `example.net` clean-room rebuild | **99.99%** likeness, 1440 / 768 / 390 px all 100%, text 100%, 3/3 claims hold, 4m17s |
 | Native binary chain | `open_binary` → `binary_overview` → `inspect_binary_hardening` recorded with REA evidence IDs |
 | Engines detected | ghidra, adb, jadx 1.5.6, apktool 3.0.3, chromium, lldb, objdump |

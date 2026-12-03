@@ -45,11 +45,46 @@ export function renderMarkdown(meta) {
   }
   L.push("");
 
+  if (meta.brief) {
+    L.push(`## ${cn()}、设计简报（真实捕获）`);
+    L.push("");
+    L.push(`- 捕获地址：${meta.brief.url}`);
+    if (meta.brief.htmlBytes) L.push(`- 渲染后 HTML：${meta.brief.htmlBytes} 字节`);
+    if (meta.brief.screenshots?.length) {
+      L.push(
+        `- 截图：${meta.brief.screenshots
+          .map((s) => `${s.cssWidth} px → \`${s.file}\`${s.cut ? "（超长被截断）" : ""}`)
+          .join("；")}`,
+      );
+    }
+    const rel = meta.brief.captureRel || "capture";
+    const shotsWithFile = (meta.brief.screenshots || []).filter((x) => x.file);
+    if (shotsWithFile.length) {
+      L.push("");
+      for (const s of shotsWithFile) {
+        L.push(`![捕获截图 ${s.cssWidth} px](${rel}/${s.file})`);
+      }
+    }
+    L.push("");
+    for (const line of meta.brief.lines || []) {
+      if (line.startsWith("- ") || line.startsWith(" ")) L.push(`  ${line}`);
+      else L.push(`- ${line}`);
+    }
+    L.push("");
+  }
+
   if (meta.checks.length) {
-    L.push(`## ${cn()}、重建核对`);
+    const hasRebuild = meta.checks.some((c) => c.kind !== "capture");
+    L.push(`## ${cn()}、${hasRebuild ? "重建核对" : "捕获核对"}`);
     L.push("");
     for (const c of meta.checks) {
-      L.push(`**${c.kind}** · 相似度 ${c.similarity !== null ? `${Number(c.similarity).toFixed(2)}%` : "未计算"} · ${c.passed ? "通过" : "未通过"}`);
+      const head =
+        c.similarity !== null && c.similarity !== undefined
+          ? `相似度 ${Number(c.similarity).toFixed(2)}%`
+          : c.kind === "capture"
+            ? "按宽度截图核对"
+            : "未计算";
+      L.push(`**${c.kind}** · ${head} · ${c.passed ? "通过" : "未通过"}`);
       if (c.note) L.push(`> ${c.note}`);
       if (Array.isArray(c.widths) && c.widths.length) {
         L.push("");
@@ -114,12 +149,30 @@ export function renderHtml(meta) {
         )
         .join("");
       return `<div class="check">
-        <h4>${esc(c.kind)} · ${c.similarity !== null ? Number(c.similarity).toFixed(2) + "%" : "未计算"} <span class="${c.passed ? "pass" : "fail"}">${c.passed ? "通过" : "未通过"}</span></h4>
+        <h4>${esc(c.kind)} · ${c.similarity !== null ? Number(c.similarity).toFixed(2) + "%" : c.kind === "capture" ? "按宽度截图核对" : "未计算"} <span class="${c.passed ? "pass" : "fail"}">${c.passed ? "通过" : "未通过"}</span></h4>
         ${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}
         ${widths}
       </div>`;
     })
     .join("\n");
+
+  const briefBlock = meta.brief
+    ? `<h2>设计简报（真实捕获）</h2>
+<div class="check">
+<p class="note">${esc(meta.brief.url)}${meta.brief.htmlBytes ? ` · 渲染后 HTML ${esc(meta.brief.htmlBytes)} 字节` : ""}</p>
+${(() => {
+  const rel = meta.brief.captureRel || "capture";
+  const shots = (meta.brief.screenshots || []).filter((x) => x.file);
+  if (!shots.length) return "";
+  return `<div class="shots">${shots
+    .map((s) => `<figure><a href="${esc(rel)}/${esc(s.file)}" target="_blank" rel="noreferrer"><img src="${esc(rel)}/${esc(s.file)}" alt="捕获截图 ${s.cssWidth} px"></a><figcaption>${s.cssWidth} px</figcaption></figure>`)
+    .join("")}</div>`;
+})()}
+<div class="brief">${(meta.brief.lines || [])
+        .map((l) => (l.startsWith("- ") || l.startsWith(" ") ? `<div class="ind">${esc(l.trim())}</div>` : `<div>${esc(l)}</div>`))
+        .join("")}</div>
+</div>`
+    : "";
 
   const findings = meta.findings.map((f) => `<li><b>${esc(f.confidence)}</b> · ${esc(f.statement)}</li>`).join("");
   const unknowns = meta.unknowns.map((u) => `<li>${esc(u.text)}</li>`).join("");
@@ -154,6 +207,12 @@ tr:last-child td{border-bottom:none}
 .track{height:6px;background:#1a2130;border-radius:99px;overflow:hidden}
 .track i{display:block;height:100%;background:linear-gradient(90deg,#4fd1c5,#63b3ed)}
 .bar b{text-align:right;color:var(--ink);font-weight:600}
+.brief{font-size:13px;line-height:1.75}
+.shots{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
+.shots figure{margin:0;flex:1 1 220px;max-width:100%}
+.shots img{width:100%;height:300px;object-fit:cover;object-position:top;border:1px solid var(--line,#e2e2e2);border-radius:6px;display:block;background:#fff}
+.shots figcaption{font-size:12px;color:var(--dim,#888);margin-top:4px;text-align:center}
+.brief .ind{color:var(--dim);padding-left:14px}
 ul{padding-left:18px}li{margin:6px 0}
 footer{margin-top:44px;color:var(--dim);font-size:12px;border-top:1px solid var(--line);padding-top:16px}
 </style></head><body><div class="wrap">
@@ -171,7 +230,8 @@ ${
     ? `<table><thead><tr><th>#</th><th>引擎</th><th>工具</th><th>耗时 ms</th><th>证据 ID</th><th>结论摘要</th></tr></thead><tbody>${rows}</tbody></table>`
     : `<p style="color:var(--dim)">本案件还没有证据。</p>`
 }
-${meta.checks.length ? `<h2>重建核对</h2>${checks}` : ""}
+${briefBlock}
+${meta.checks.length ? `<h2>${meta.checks.some((c) => c.kind !== "capture") ? "重建核对" : "捕获核对"}</h2>${checks}` : ""}
 ${meta.findings.length ? `<h2>已确立结论</h2><ul>${findings}</ul>` : ""}
 ${meta.unknowns.length ? `<h2>限制与未解</h2><ul>${unknowns}</ul>` : ""}
 <h2>合规声明</h2>

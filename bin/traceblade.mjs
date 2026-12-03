@@ -27,10 +27,13 @@ import {
   listCases,
   loadCase,
   latestCase,
+  saveCase,
   setEngines,
 } from "../src/ledger.mjs";
 import { learnWithCraft, learnWithRea, summarizeLearning } from "../src/learn.mjs";
 import { printRebuildSummary, runRebuild } from "../src/rebuild.mjs";
+import { DEFAULT_WIDTHS, normalizeWidths, printCloneSummary, runClone } from "../src/clone.mjs";
+import { captureSummary, designBrief, parseCapture } from "../src/capture.mjs";
 import { writeReports } from "../src/report.mjs";
 import { startServer } from "../src/serve.mjs";
 import { complianceCheck, scanDir } from "../src/guard.mjs";
@@ -45,8 +48,12 @@ const HELP = `${bold("溯刃 TraceBlade")} ${dim(`v${VERSION}`)} — REA × Craf
         --no-rea       跳过 REA       --json      只输出机器可读摘要
   ${cyan("traceblade rebuild")} <网址> <需求>     Craft 净室重建 + 逐宽度相似度核对
         --project 目录  --rounds N  --backend 名字  --min 90
+  ${cyan("traceblade clone")} <网址> [需求]        捕获 → 设计简报 → 净室重建 → 逐宽度核对
+        --widths 1440,768,390  --min 90  --rounds N  --capture-only  --noise
+        --no-allow-run         不给浏览器工具放行（会因 consent_required 失败）
   ${cyan("traceblade report")} [案件号]           重新生成 report.md / report.html
   ${cyan("traceblade case list")}                 列出所有案件
+  ${cyan("traceblade case rm <案件号> --yes")}      删掉一个案件目录（必须显式 --yes）
   ${cyan("traceblade serve")} [--port 7311]       本地面板（浏览器打开案件台）
   ${cyan("traceblade guard")} [目录]              发布前守门：密钥 / 个人信息 / 合规文件
   ${cyan("traceblade version")} | ${cyan("help")}
@@ -251,10 +258,140 @@ async function cmdRebuild(args) {
   return result.passed ? 0 : 2;
 }
 
+const CLONE_HELP = `
+用法：traceblade clone <网址> [需求…]
+
+  一条命令走完：真实浏览器捕获 → 设计令牌与断点简报 → 净室重建 → 逐宽度核对 → 入账。
+
+选项：
+  --widths 1440,768,390   捕获与核对的宽度（1–4 档，320–3840，默认 1440/768/390）
+  --rounds 1              重建轮数（默认 1；多轮更准但更慢）
+  --min 90                判定通过的最低相似度百分比（默认 90）
+  --backend Codex         指定重建用的 AI 后端
+  --noise                 截图前跑一遍噪点处理（去广告位/懒加载残留）
+  --capture-only          只捕获，不重建
+  --no-allow-run          不传 Craft 的 --allow-run（会因 consent_required 失败）
+  --label 名字            自定义案件标签
+
+例：
+  traceblade clone https://example.net
+  traceblade clone https://example.net "按它的信息层级重建，文案自己写" --rounds 2
+  traceblade clone https://example.net --capture-only --widths 1440,390
+
+说明：捕获段需要 Craft Anything 的 --allow-run（会真跑浏览器）；
+      不传就会返回 consent_required —— 这是 Craft 的审批机制，不是 bug。
+`;
+
+async function cmdClone(args) {
+  if (args.flags.help || args.flags.h || args._[0] === "help" || args._[0] === "--help" || args._[0] === "-h") {
+    console.log(CLONE_HELP);
+    return 0;
+  }
+  const url = args._[0];
+  if (!url) throw new Error("用法：traceblade clone <网址> [需求…]");
+  if (!/^https?:\/\//i.test(url)) throw new Error("clone 只接受 http(s) 网址");
+
+  // 参数校验必须在建案件之前：否则会被 --widths 100 这种行为留下空壳目录
+  const widths = args.flags.widths ? normalizeWidths(args.flags.widths) : DEFAULT_WIDTHS;
+  if (!widths.length) {
+    throw new Error("--widths 无效：每档需在 320–3840 之间，最多 4 档（例如 --widths 1440,768,390）");
+  }
+  const request = args._.slice(1).join(" ") || undefined;
+
+  const engines = await detectEngines({ withDoctor: false });
+  if (!engines.craft) throw new Error("没找到 craft-anything-cli，clone 需要 Craft Anything");
+
+  const plan = classify(url);
+  const { id, dir, meta } = createCase({ target: url, plan, label: args.flags.label });
+  setEngines(dir, meta, {
+    craft: { version: engines.craft.version, path: engines.craft.path },
+    rea: engines.rea ? { version: engines.rea.version, path: engines.rea.path } : null,
+  });
+
+  console.log(`\n${bold("案件")} ${cyan(id)}`);
+  console.log(`${dim(dir)}`);
+  console.log(`${dim("宽度：")}${widths.join(" / ")} px${args.flags["capture-only"] ? dim("（只捕获）") : ""}\n`);
+
+  let result;
+  try {
+    result = await runClone({
+      craftPath: engines.craft.path,
+      url,
+      request,
+      widths,
+      dir,
+      meta,
+      minSimilarity: asInt(args.flags.min, 90) / 100,
+      rounds: asInt(args.flags.rounds, 1),
+      backend: args.flags.backend ? String(args.flags.backend) : null,
+      noisePass: Boolean(args.flags.noise),
+      allowRun: !args.flags["no-allow-run"],
+      doRebuild: !args.flags["capture-only"],
+  });
+  } catch (e) {
+    // 一条证据都没留下的案件目录没有价值，别在账本里留空壳
+    const kept = loadCase(id);
+    if (!kept.meta.evidence.length) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      warn(`已清理空案件目录（没有任何证据）：${id}`);
+    } else {
+      // 有证据就要出报告，哪怕这条链路是失败的
+      try {
+        writeReports(dir, kept.meta);
+        warn(`失败记录已入账：${path.join(dir, "report.md")}`);
+      } catch {
+        /* 报告写不出来不掩盖原始错误 */
+      }
+    }
+    throw e;
+  }
+
+  writeReports(dir, meta);
+  console.log("\n" + printCloneSummary(result));
+  if (result.rebuild) {
+    console.log("\n" + printRebuildSummary(result.rebuild));
+    const craft = readCraftProject(result.buildDir);
+    if (craft?.usage) console.log(`${dim("花费：")}$${Number(craft.usage.cost_usd || 0).toFixed(2)}`);
+  }
+  console.log(`\n${dim("报告：")}${path.join(dir, "report.md")}\n`);
+  return result.passed ? 0 : 2;
+}
+
 async function cmdReport(args) {
   const id = args._[0] || latestCase();
   if (!id) throw new Error("还没有任何案件");
   const { dir, meta } = loadCase(id);
+
+  // capture.json 还在就用当前解析逻辑重算简报，避免老案件沿用当时的措辞/算法
+  if (meta.brief?.captureDir) {
+    const capJson = path.join(meta.brief.captureDir, "capture.json");
+    if (fs.existsSync(capJson)) {
+      try {
+        const cap = parseCapture(JSON.parse(fs.readFileSync(capJson, "utf8")));
+        const limits = Array.isArray(meta.brief.limitations) ? meta.brief.limitations : [];
+        const fresh = designBrief(cap, { limitations: limits });
+        meta.brief.lines = fresh.lines;
+        meta.brief.theme = fresh.theme;
+        meta.brief.title = cap.title;
+        meta.brief.counts = {
+          outline: cap.outlineCount,
+          headings: cap.headings,
+          links: cap.links,
+          forms: cap.forms,
+          requests: cap.assets.requests,
+          scripts: cap.assets.scripts,
+        };
+        for (const ev of meta.evidence) {
+          if (ev.tool === "web_site_capture") ev.summary = captureSummary(cap);
+        }
+        saveCase(dir, meta);
+        info("已按当前解析逻辑重算设计简报");
+      } catch (e) {
+        warn(`重算简报失败，沿用存档内容：${String(e.message || e).slice(0, 160)}`);
+      }
+    }
+  }
+
   const { mdPath, htmlPath, md } = writeReports(dir, meta);
   if (args.flags.print) console.log(md);
   else {
@@ -313,6 +450,18 @@ async function cmdCase(args) {
     console.log("");
     return 0;
   }
+  if (sub === "rm") {
+    const id = args._[1];
+    if (!id) throw new Error("用法：traceblade case rm <案件号> --yes");
+    const { dir } = loadCase(id);
+    if (!args.flags.yes && !args.flags.force) {
+      throw new Error(`删案件要显式确认：traceblade case rm ${id} --yes`);
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    ok(`已删除案件 ${id}`);
+    return 0;
+  }
+
   throw new Error(`未知子命令：case ${sub}`);
 }
 
@@ -330,6 +479,8 @@ async function main() {
         return await cmdLearn(args);
       case "rebuild":
         return await cmdRebuild(args);
+      case "clone":
+        return await cmdClone(args);
       case "report":
         return await cmdReport(args);
       case "serve":

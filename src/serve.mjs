@@ -5,6 +5,34 @@ import path from "node:path";
 import { casesRoot, readJson } from "./util.mjs";
 import { renderHtml } from "./report.mjs";
 
+const MIME = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+const esc = (s) =>
+  String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+/** 案件号必须是一个普通目录名：挡住 ../ 与隐藏目录的穿越读 */
+const safeCaseId = (id) =>
+  Boolean(id) &&
+  id !== "." &&
+  id !== ".." &&
+  !id.startsWith(".") &&
+  !/[/\\\u0000]/.test(id);
+
 const listAll = () => {
   const root = casesRoot();
   const meta = [];
@@ -42,10 +70,10 @@ ${
   items.length
     ? items
         .map(
-          (m) => `<a class="row" href="/case/${encodeURIComponent(m.id)}"><div>
-      <div>${m.label || m.target?.value || m.id}</div>
-      <div class="meta">${m.target?.kind || "?"} · ${m.evidence.length} 条证据 · ${m.checks.length} 项检查 · ${new Date(m.createdAt).toLocaleString("zh-CN")}</div>
-    </div><div class="meta"><code>${m.id}</code></div></a>`,
+          (m) => `<a class="row" href="/case/${encodeURIComponent(m.id)}/"><div>
+      <div>${esc(m.label || m.target?.value || m.id)}</div>
+      <div class="meta">${esc(m.target?.kind || "?")} · ${m.evidence.length} 条证据 · ${m.checks.length} 项检查 · ${esc(new Date(m.createdAt).toLocaleString("zh-CN"))}</div>
+    </div><div class="meta"><code>${esc(m.id)}</code></div></a>`,
         )
         .join("")
     : `<div class="empty">还没有案件。先跑一次 <code>traceblade learn &lt;目标&gt;</code>。</div>`
@@ -79,13 +107,35 @@ export function startServer({ port = 7311, host = "127.0.0.1", quiet = false } =
     }
     if (url.pathname.startsWith("/api/case/")) {
       const id = decodeURIComponent(url.pathname.slice("/api/case/".length));
+      if (!safeCaseId(id)) return send(400, "application/json", '{"error":"bad case id"}');
       const m = readJson(path.join(casesRoot(), id, "case.json"));
       return m ? send(200, "application/json", JSON.stringify(m)) : send(404, "application/json", '{"error":"not found"}');
     }
     if (url.pathname.startsWith("/case/")) {
-      const id = decodeURIComponent(url.pathname.slice("/case/".length));
-      const m = readJson(path.join(casesRoot(), id, "case.json"));
-      return m ? send(200, "text/html; charset=utf-8", renderHtml(m)) : send(404, "text/plain", "案件不存在");
+      const rest = url.pathname.slice("/case/".length);
+      const slash = rest.indexOf("/");
+      const id = decodeURIComponent(slash === -1 ? rest : rest.slice(0, slash));
+      if (!safeCaseId(id)) return send(404, "text/plain", "案件不存在");
+      const dir = path.join(casesRoot(), id);
+      const m = readJson(path.join(dir, "case.json"));
+      if (!m) return send(404, "text/plain", "案件不存在");
+
+      // 没有尾斜杠时报告里的相对图片路径会算错，先重定向
+      if (slash === -1 || rest === id) {
+        res.writeHead(302, { location: `/case/${encodeURIComponent(id)}/` });
+        return res.end();
+      }
+
+      // 案件目录里的静态件（截图、page.html、capture.json…）
+      const rel = decodeURIComponent(rest.slice(id.length + 1));
+      if (rel) {
+        const file = path.resolve(dir, rel);
+        if (!file.startsWith(path.resolve(dir) + path.sep)) return send(403, "text/plain", "越界了");
+        if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return send(404, "text/plain", "文件不存在");
+        return send(200, MIME[path.extname(file).toLowerCase()] || "application/octet-stream", fs.readFileSync(file));
+      }
+
+      return send(200, "text/html; charset=utf-8", renderHtml(m));
     }
     if (url.pathname === "/") return send(200, "text/html; charset=utf-8", INDEX(listAll()));
     send(404, "text/plain", "未找到");
