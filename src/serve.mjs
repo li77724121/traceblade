@@ -60,6 +60,8 @@ p.sub{color:var(--dim);margin:0 0 26px;font-size:13.5px}
 a{color:var(--acc);text-decoration:none}
 .row{display:flex;justify-content:space-between;gap:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:13px 16px;margin-bottom:9px}
 .row:hover{border-color:#2b3b52}
+.row .id{flex:0 1 46%;min-width:0;text-align:right;align-self:center}
+.row .id code{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
 .meta{color:var(--dim);font-size:12.5px}
 .empty{background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:26px;color:var(--dim);text-align:center}
 code{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--dim)}
@@ -73,7 +75,7 @@ ${
           (m) => `<a class="row" href="/case/${encodeURIComponent(m.id)}/"><div>
       <div>${esc(m.label || m.target?.value || m.id)}</div>
       <div class="meta">${esc(m.target?.kind || "?")} · ${m.evidence.length} 条证据 · ${m.checks.length} 项检查 · ${esc(new Date(m.createdAt).toLocaleString("zh-CN"))}</div>
-    </div><div class="meta"><code>${esc(m.id)}</code></div></a>`,
+    </div><div class="meta id"><code>${esc(m.id)}</code></div></a>`,
         )
         .join("")
     : `<div class="empty">还没有案件。先跑一次 <code>traceblade learn &lt;目标&gt;</code>。</div>`

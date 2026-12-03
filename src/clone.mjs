@@ -116,7 +116,7 @@ export async function runClone({
         ? `${facts.title ? `「${facts.title}」` : ""}${facts.ready ? ` 加载 ${facts.ready}` : ""} · ${facts.elements ?? "?"} 个元素 · ${facts.links ?? 0} 链接`
         : `打开失败：${toolError(opened.error)}`,
       raw: opened.json || { error: opened.error },
-      limitation: opened.ok ? null : `web_site_open 失败：${String(opened.error).slice(0, 300)}`,
+      limitation: opened.ok ? null : `web_site_open 失败：${toolError(opened.error).slice(0, 300)}`,
     });
     if (!opened.ok) throw new Error(`打开网页失败：${toolError(opened.error)}`);
 
@@ -167,7 +167,7 @@ export async function runClone({
         screenshots: shots,
         files: captured.json?.result?.files || [],
       },
-      limitation: captured.ok ? null : `web_site_capture 失败：${toolError(captured.error)}`,
+      limitation: captured.ok ? null : `web_site_capture 失败：${toolError(captured.error).slice(0, 300)}`,
     });
 
     if (!captured.ok) {
