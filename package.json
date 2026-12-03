@@ -19,7 +19,7 @@
     "NOTICE"
   ],
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.mjs",
     "doctor": "node bin/traceblade.mjs doctor",
     "serve": "node bin/traceblade.mjs serve"
   },

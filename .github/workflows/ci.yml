@@ -28,7 +28,7 @@ jobs:
           for f in src/*.mjs bin/*.mjs; do node --check "$f"; done
 
       - name: 单元测试（离线，不需要任何引擎）
-        run: node --test tests/
+        run: node --test tests/*.test.mjs
 
       - name: 发布前守门（密钥 / 个人信息 / 归属文件）
         run: node bin/traceblade.mjs guard . || true
