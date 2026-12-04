@@ -24,3 +24,16 @@ test("空对象与 null 不崩", () => {
 test("已有 summary 时优先用它", () => {
   assert.equal(evidenceDigest({ evidence_id: "ev_1", summary: "三档宽度都比对过" }).summary, "三档宽度都比对过");
 });
+
+test("结果只在 result 里带 architecture/kind 时也能出摘要", () => {
+  const p = {
+    result: {
+      path: "/bin/ls",
+      kind: "executable",
+      format: "mach-o-universal",
+      architecture: "arm64",
+      sha256: "3be943172b502b245545fbfd57706c210fabb9ee058829c5bf00c3f67c8fb474",
+    },
+  };
+  assert.equal(evidenceDigest(p).summary, "arm64 · executable");
+});

@@ -199,8 +199,10 @@ export function evidenceDigest(json) {
   if (!summary) {
     const bits = [];
     const ident = json.subject?.identity || {};
-    const arch = ident.architecture || ident.format;
+    // nr 里也可能带 architecture/format/kind（open_binary 这类就只在 result 里）
+    const arch = ident.architecture || ident.format || nr.architecture || nr.format;
     if (arch) bits.push(String(arch));
+    if (nr.kind) bits.push(String(nr.kind));
     if (nr.segment_count != null) bits.push(`${nr.segment_count} 段`);
     if (nr.procedure_count != null) bits.push(`${nr.procedure_count} 个过程`);
     if (nr.string_count != null) bits.push(`${nr.string_count} 条字符串`);

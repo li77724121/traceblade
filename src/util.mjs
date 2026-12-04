@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const VERSION = "0.2.1";
+export const VERSION = "0.3.0";
 export const APP = "traceblade";
 
 export const color = (code) => (s) => (process.stdout.isTTY ? `\u001b[${code}m${s}\u001b[0m` : String(s));

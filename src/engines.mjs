@@ -209,13 +209,15 @@ export async function detectEngines({ withDoctor = true } = {}) {
 }
 
 /** 打开 Craft Anything 的 MCP 连接（净室模式默认只开 core 工具集） */
-export async function openCraftMcp(craftPath, { enableToolsets = [], allowRun = false } = {}) {
+export async function openCraftMcp(craftPath, { enableToolsets = [], allowRun = false, allTools = false } = {}) {
+  // --all-tools 把 17 个工具集一次全开（323 个工具），默认只露 core 的 39 个。
+  // 网页捕获这类会跑代码的工具，MCP 默认回 consent_required；
+  // 由调用方显式决定是否 --allow-run，默认不放行。
+  const args = ["mcp", ...(allTools ? ["--all-tools"] : []), ...(allowRun ? ["--allow-run"] : [])];
   const client = new McpClient({
     name: "craft-anything",
     command: craftPath,
-    // 网页捕获这类会跑代码的工具，MCP 默认回 consent_required；
-    // 由调用方显式决定是否 --allow-run，默认不放行。
-    args: allowRun ? ["mcp", "--allow-run"] : ["mcp"],
+    args,
     timeoutMs: 180_000,
   });
   await client.start();

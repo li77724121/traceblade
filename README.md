@@ -112,6 +112,8 @@ traceblade report         # 重新生成 report.md / report.html
 | `traceblade guard [目录]` | 发布前守门：密钥、个人信息、许可证归属 |
 | `traceblade case list` | 列出案件 |
 | `traceblade case rm <案件号> --yes` | 删掉一个案件目录（需显式 `--yes`） |
+| `traceblade capabilities` | 两个引擎真实暴露的 597 个工具，按「你想干什么」编成一张能力面 |
+| `traceblade call <rea\|craft>:<工具>` | 直调任意一侧任意工具；`--record` 把结果入账 |
 
 ## 一条命令走完：clone
 
@@ -144,6 +146,59 @@ traceblade clone https://example.net --capture-only        # 只要捕获与简�
 2. **跑代码的工具要用户点头**。没传 `--allow-run` 时 Craft 会返回 `consent_required`；
    TraceBlade 默认替你传（`--no-allow-run` 可关掉），并且在结束时调 `web_site_close`，
    不留无头 Chrome 进程。
+
+## 全能力面：597 个工具，一条命令可达
+
+`learn` / `clone` 只用了两个引擎的九牛一毛。要真正「都学会」，得先知道自己手里有什么：
+
+```bash
+traceblade capabilities              # 两张清单合并成一张能力面
+traceblade capabilities --grep pcap  # 名字或说明里带 pcap 的工具
+traceblade capabilities --intent 网页 --list
+```
+
+实测输出（本机 REA 7.0.0 + Craft Anything 0.6.1）：
+
+| 意图 | REA | Craft | 溯刃已封装 |
+|---|---|---|---|
+| 取证与账本 | 19 | 22 | `learn` / `call --record` |
+| 结论与披露 | 2 | 7 | — 只能 `call` 直调 |
+| 加固与签名 | 4 | 1 | `learn` |
+| 定位与标注 | 27 | 9 | — 只能 `call` 直调 |
+| 代码与反编译 | 32 | 65 | `learn` |
+| 网页与界面令牌 | 14 | 32 | `clone --capture-only` |
+| 移动端 | 36 | 38 | `learn`（走 REA 的 android 工具） |
+| 平台与打包格式 | 25 | 28 | — 只能 `call` 直调 |
+| 运行时与调试 | 15 | 7 | — 只能 `call` 直调 |
+| 数据与文档 | 4 | 14 | — 只能 `call` 直调 |
+| 重建与替代实现 | 4 | 11 | `rebuild` / `clone` |
+| 工程与装置 | 8 | 50 | `doctor` / `capabilities` |
+| 结构与清单 | 38 | 9 | `learn` |
+| 其它 | 36 | 28 | — 只能 `call` 直调 |
+
+![溯刃 call 直调案件报告：两行证据链，一条来自 open_binary，一条来自 hardening 检查](docs/assets/call-report.png)
+
+合计 **REA 274 + Craft 323 = 597**。没被 `learn`/`clone` 封装的，`call` 一样能调，而且照样入账：
+
+```bash
+# 直接用一个具体工具，结果单开一个案件
+traceblade call rea:open_binary --args '{"path":"/bin/ls"}' --record
+
+# 需要 Craft 放行代码执行的工具，得显式加 --allow-run
+traceblade call craft:web_site_open --args '{"url":"https://example.net"}' --allow-run
+
+# 并进已有案件 / 最新案件
+traceblade call rea:inspect_binary_hardening --args @args.json --record <案件号>
+traceblade call rea:binary_session --record last
+```
+
+`--record` 生成的案件里，工具返回的原始 JSON 完整落盘，账本只存摘要与 SHA-256；
+失败的调用也会入账，并把 `consent_required` 这类原因写进「限制与未解」，退出码 1。
+
+**诚实的边界**：意图归类是**词根启发式**，不是语义理解——597 个工具里有 64 个
+（10.7%）词根不认识，会被老实归到「其它」，而不是硬塞进某一组。`[会跑代码/改设备]`
+的标记同样只是名字启发式，真正说了算的是两个引擎自己的审批机制（Craft 的
+`--allow-run`、REA 的 provider 检查）。
 
 ## 证据模型
 

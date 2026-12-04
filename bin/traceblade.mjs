@@ -27,6 +27,7 @@ import {
   listCases,
   loadCase,
   latestCase,
+  addEvidence,
   saveCase,
   setEngines,
 } from "../src/ledger.mjs";
@@ -37,6 +38,8 @@ import { captureSummary, designBrief, parseCapture } from "../src/capture.mjs";
 import { writeReports } from "../src/report.mjs";
 import { startServer } from "../src/serve.mjs";
 import { complianceCheck, scanDir } from "../src/guard.mjs";
+import { buildCatalog, parseToolArgs, parseToolRef, renderCatalog } from "../src/catalog.mjs";
+import { evidenceDigest } from "../src/mcp.mjs";
 
 const HELP = `${bold("溯刃 TraceBlade")} ${dim(`v${VERSION}`)} — REA × Craft Anything 融合逆向工作台
 
@@ -56,6 +59,14 @@ const HELP = `${bold("溯刃 TraceBlade")} ${dim(`v${VERSION}`)} — REA × Craf
   ${cyan("traceblade case rm <案件号> --yes")}      删掉一个案件目录（必须显式 --yes）
   ${cyan("traceblade serve")} [--port 7311]       本地面板（浏览器打开案件台）
   ${cyan("traceblade guard")} [目录]              发布前守门：密钥 / 个人信息 / 合规文件
+  ${cyan("traceblade capabilities")}              两个引擎真实暴露的全部工具，按意图编成一张能力面
+        --list          列出工具名      --intent 网页   只看某一组
+        --grep 关键词    搜名字/说明     --engine rea|craft  --json
+  ${cyan("traceblade call")} <rea|craft>:<工具>   直调任意一侧任意工具，可把结果落进账本
+        --args '{"k":1}' 或 --args @文件.json   --timeout 毫秒
+        --record          这次调用单开一个案件（默认）
+        --record last     并入最新案件        --record <案件号>  并入指定案件
+        --allow-run     给 Craft 放行（否则会跑代码的工具回 consent_required）
   ${cyan("traceblade version")} | ${cyan("help")}
 
 环境变量：
@@ -90,6 +101,18 @@ const asInt = (v, d) => {
   const n = Number.parseInt(String(v), 10);
   return Number.isFinite(n) ? n : d;
 };
+
+/**
+ * --json 默认要能被 jq / JSON.parse 直接吃。
+ * 但命令内部会打进度和人话，所以先把 stdout 静音，写完 JSON 再恢复。
+ */
+function silenceStdout() {
+  const orig = process.stdout.write.bind(process.stdout);
+  process.stdout.write = () => true;
+  return () => {
+    process.stdout.write = orig;
+  };
+}
 
 async function cmdDoctor(args) {
   const engines = await detectEngines({ withDoctor: true });
@@ -157,6 +180,7 @@ async function cmdPlan(args) {
 async function cmdLearn(args) {
   const target = args._[0];
   if (!target) throw new Error("用法：traceblade learn <目标> [--label 名称]");
+  const unsilence = args.flags.json ? silenceStdout() : () => {};
   const plan = classify(target);
   const engines = await detectEngines({ withDoctor: false });
 
@@ -203,6 +227,7 @@ async function cmdLearn(args) {
 
   const { mdPath, htmlPath } = writeReports(dir, meta);
   if (args.flags.json) {
+    unsilence();
     process.stdout.write(
       JSON.stringify({ case: id, dir, evidence: meta.evidence.length, checks: meta.checks.length, report: mdPath }, null, 2) + "\n",
     );
@@ -435,6 +460,191 @@ async function cmdGuard(args) {
   return problems.length || findings.length ? 1 : 0;
 }
 
+async function cmdCapabilities(args) {
+  const unsilence = args.flags.json ? silenceStdout() : () => {};
+  const engines = await detectEngines({ withDoctor: false });
+  if (!engines.rea && !engines.craft) throw new Error("两个引擎都没找到，先跑 traceblade doctor");
+
+  const only = args.flags.engine ? String(args.flags.engine).toLowerCase() : null;
+  if (only && only !== "rea" && only !== "craft") throw new Error("--engine 只能是 rea 或 craft");
+
+  const rea = [];
+  const craft = [];
+  let reaClient = null;
+  let craftClient = null;
+  try {
+    if (engines.rea && only !== "craft") {
+      info("连接 REA…");
+      reaClient = await openReaMcp(engines.rea);
+      rea.push(...(await reaClient.tools()));
+    }
+    if (engines.craft && only !== "rea") {
+      info("连接 Craft Anything（--all-tools，17 个工具集全开）…");
+      craftClient = await openCraftMcp(engines.craft.path, { allTools: true });
+      craft.push(...(await craftClient.tools()));
+    }
+  } finally {
+    if (reaClient) await reaClient.close();
+    if (craftClient) await craftClient.close();
+  }
+
+  const catalog = buildCatalog({ rea, craft });
+  const grep = typeof args.flags.grep === "string" ? args.flags.grep : null;
+  const intent = typeof args.flags.intent === "string" ? args.flags.intent : null;
+
+  if (args.flags.json) {
+    unsilence();
+    process.stdout.write(
+      JSON.stringify(
+        {
+          versions: { rea: engines.rea?.version || null, craft: engines.craft?.version || null },
+          ...catalog,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return 0;
+  }
+
+  const lines = renderCatalog(catalog, {
+    grep,
+    intent,
+    engine: only,
+    list: Boolean(args.flags.list) || Boolean(args.flags.grep),
+    limit: asInt(args.flags.limit, 40),
+  });
+  console.log("");
+  for (const l of lines) console.log(l);
+  console.log("");
+  return 0;
+}
+
+async function cmdCall(args) {
+  const { engine, tool } = parseToolRef(args._[0]);
+  const callArgs = parseToolArgs(args.flags.args, (p) => fs.readFileSync(p, "utf8"));
+  const timeoutMs = asInt(args.flags.timeout, 300_000);
+  const unsilence = args.flags.json ? silenceStdout() : () => {};
+  const engines = await detectEngines({ withDoctor: false });
+
+  let client = null;
+  let res = null;
+  try {
+    if (engine === "rea") {
+      if (!engines.rea) throw new Error("REA 不在位，先跑 traceblade doctor");
+      client = await openReaMcp(engines.rea, { timeoutMs });
+    } else {
+      if (!engines.craft) throw new Error("Craft Anything 不在位，先跑 traceblade doctor");
+      client = await openCraftMcp(engines.craft.path, {
+        allTools: true,
+        allowRun: Boolean(args.flags["allow-run"]),
+      });
+    }
+
+    const names = (await client.tools()).map((t) => t.name);
+    if (!names.includes(tool)) {
+      const near = names.filter((n) => n.includes(tool) || tool.includes(n)).slice(0, 6);
+      throw new Error(
+        `${engine} 没有暴露工具「${tool}」${near.length ? `；相近的有：${near.join("、")}` : ""}（用 traceblade capabilities --grep 找）`,
+      );
+    }
+
+    info(`调用 ${engine}:${tool}${Object.keys(callArgs).length ? ` ${JSON.stringify(callArgs).slice(0, 120)}` : ""} …`);
+    res = await client.call(tool, callArgs, timeoutMs);
+  } finally {
+    if (client) await client.close();
+  }
+
+  if (!args.flags.json) {
+    if (res.ok) {
+      process.stdout.write((res.json !== null ? JSON.stringify(res.json, null, 2) : res.text || "(空结果)") + "\n");
+      info(`${engine}:${tool} 用时 ${res.ms} ms`);
+    } else {
+      warn(`${engine}:${tool} 失败：${String(res.error || "").slice(0, 500)}`);
+    }
+  }
+
+  const recorded = args.flags.record
+    ? recordToolCall({
+        engine,
+        tool,
+        res,
+        engines,
+        wanted: typeof args.flags.record === "string" ? args.flags.record : null,
+      })
+    : null;
+
+  if (args.flags.json) {
+    unsilence();
+    process.stdout.write(
+      JSON.stringify(
+        {
+          engine,
+          tool,
+          ok: res.ok,
+          ms: res.ms,
+          error: res.error,
+          json: res.json,
+          text: res.text.slice(0, 20_000),
+          recorded,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } else if (recorded) {
+    ok(`已入账 ${recorded.case}（第 ${recorded.seq} 条证据：${recorded.file}）`);
+  }
+
+  return res.ok ? 0 : 1;
+}
+
+/** 把一次工具调用落进账本。默认单开案件；last 并入最新案件；给案件号就并入它。 */
+function recordToolCall({ engine, tool, res, engines, wanted }) {
+  let dir;
+  let meta;
+  let id;
+  if (wanted && wanted !== "last") {
+    ({ dir, meta } = loadCase(wanted));
+    id = wanted;
+  } else {
+    const last = wanted === "last" ? latestCase() : null;
+    if (last) {
+      ({ dir, meta } = loadCase(last));
+      id = last;
+    } else {
+      const plan = {
+        value: `${engine}:${tool}`,
+        kind: "tool-call",
+        format: "MCP 工具直调",
+        isUrl: false,
+        exists: false,
+      };
+      const made = createCase({ target: `${engine}:${tool}`, plan, label: `call-${tool}` });
+      setEngines(made.dir, made.meta, {
+        craft: engines.craft ? { version: engines.craft.version, path: engines.craft.path } : null,
+        rea: engines.rea ? { version: engines.rea.version, path: engines.rea.path } : null,
+      });
+      dir = made.dir;
+      meta = made.meta;
+      id = made.id;
+    }
+  }
+
+  const digest = evidenceDigest(res.json);
+  const entry = addEvidence(dir, meta, {
+    engine,
+    tool,
+    ms: res.ms,
+    ok: res.ok,
+    evidenceId: digest.id,
+    summary: digest.summary || (res.ok ? "工具返回，无标准摘要" : String(res.error || "").slice(0, 200)),
+    raw: res.json ?? { ok: res.ok, text: res.text.slice(0, 40_000) },
+    limitation: res.ok ? null : String(res.error || "").slice(0, 300),
+  });
+  return { case: id, seq: entry.seq, file: entry.file };
+}
+
 async function cmdCase(args) {
   const sub = args._[0] || "list";
   if (sub === "list") {
@@ -487,6 +697,11 @@ async function main() {
         return await cmdServe(args);
       case "guard":
         return await cmdGuard(args);
+      case "capabilities":
+      case "cap":
+        return await cmdCapabilities(args);
+      case "call":
+        return await cmdCall(args);
       case "case":
         return await cmdCase(args);
       case "version":

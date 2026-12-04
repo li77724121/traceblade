@@ -1,6 +1,6 @@
 {
   "name": "traceblade",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "溯刃 TraceBlade：REA 深度静态分析 × Craft Anything 净室重建，统一证据账本与中文报告的融合逆向工作台",
   "type": "module",
   "bin": {

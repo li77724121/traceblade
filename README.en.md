@@ -71,6 +71,31 @@ traceblade guard .                           # pre-publish secret / PII / attrib
 | `serve` | local case board |
 | `guard [dir]` | secrets, personal info, license/NOTICE checks |
 | `case rm <id> --yes` | delete one case directory (explicit `--yes` required) |
+| `capabilities` | all 597 tools the two engines really expose, grouped by intent |
+| `call <rea\|craft>:<tool>` | invoke any single tool; `--record` writes it into the ledger |
+
+
+### Capability surface
+
+`learn` and `clone` only touch a fraction of the two engines. `traceblade capabilities`
+merges both live `tools/list` results (REA 274 + Craft Anything 323 = **597**) and groups
+them by what you want to do, not by which engine owns them. Anything the built-in
+commands do not wrap is still reachable:
+
+```bash
+traceblade capabilities --grep pcap
+traceblade call rea:open_binary --args '{"path":"/bin/ls"}' --record
+traceblade call craft:web_site_open --args '{"url":"https://example.net"}' --allow-run
+```
+
+Tool calls recorded with `--record` keep the full raw JSON on disk and only a digest +
+SHA-256 in the ledger. Failed calls are recorded too, with the reason (`consent_required`,
+timeouts) filed under limitations and a non-zero exit code.
+
+Honest bound: intent grouping is a **token heuristic**, not semantic understanding. 64 of
+597 tools (10.7%) fall into "other" instead of being force-fitted into a group, and the
+`[runs code / changes device]` flag is likewise name-based — the engines' own approval
+gates remain authoritative.
 
 ## Measured on the development machine (Apple Silicon, 8 GB, $0 of API spend)
 

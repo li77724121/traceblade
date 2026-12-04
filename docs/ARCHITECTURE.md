@@ -34,6 +34,7 @@
 | `src/report.mjs` | Markdown / 自包含 HTML 报告 | HTML 全量转义；不内联脚本 |
 | `src/serve.mjs` | 本地面板 `/`、`/api/cases`、`/case/<id>/`、案件内静态件 | 只监听 127.0.0.1；静态路径做 `path.resolve` 前缀校验防穿越 |
 | `src/guard.mjs` | 密钥 / 个人信息 / 归属文件扫描 | 片段打码输出，不回显密钥 |
+| `src/catalog.mjs` | 两个引擎工具清单合并成能力面：意图归类、风险标记、引用解析 | **纯函数**：不连网络不起进程，可离线单测；词根不认识的老实归「其它」 |
 | `bin/traceblade.mjs` | CLI 与参数解析 | 统一 `--json` 便于接 CI |
 
 ## 三、一次 `learn` 的完整数据流
@@ -92,6 +93,35 @@ writeReports()                    → report.md / report.html（内嵌三张截�
 4. **颜色不用「出现次数最多」**：浅灰辅助文字往往出现最多。正文取 WCAG 对比度最高的不透明色，强调色必须真彩色（饱和度 ≥ 0.4），拿不到就写 `-`，不硬凑。
 5. **断点按使用频率取样**：上游 `breakpoints` 是 `{count, px, query}`，直接取最窄的几个会把 240 px 这类噪声排前面；先按 `count` 取前 12 再按 `px` 升序。
 6. **失败留痕**：已有证据就照样出报告并标「失败记录已入账」，一条证据都没有才删目录。
+
+## 三之三、`capabilities` 与 `call` 的数据流
+
+```
+traceblade capabilities
+  ├─ openReaMcp()                 → tools/list → 274
+  ├─ openCraftMcp(--all-tools)    → tools/list → 323（默认只露 core 的 39）
+  └─ buildCatalog({rea, craft})
+       ├─ classifyTool(name)      词根最长命中 → 15 组意图，未知归「其它」
+       ├─ isRiskyTool(name)       run/exec/install/patch/… 前缀标记
+       ├─ shared[]                两边同名的工具
+       └─ intents[]               每组 REA/Craft 计数 + 已封装命令
+```
+
+```
+traceblade call rea:<tool> [--args @f.json] [--record [id|last]]
+  ├─ parseToolRef / parseToolArgs（纯函数，先校验再连引擎）
+  ├─ openReaMcp / openCraftMcp(--all-tools, --allow-run?)
+  ├─ tools/list 里查不到就报「相近的有 …」，不去盲调
+  ├─ client.call(tool, args, timeout)
+  └─ --record → createCase / loadCase → addEvidence
+                  原始 JSON 落 evidence/NN-<engine>-<tool>.json
+                  账本存 evidenceDigest() 摘要 + SHA-256
+                  失败 → limitation 入 unknowns + 退出码 1
+```
+
+两条命令都不自己分析任何东西：`capabilities` 只是把两个引擎的真实能力面摊开，
+`call` 只是把参数翻译过去并把结果按同一套账本规则落盘。这也是「融合」的边界——
+溯刃不假装自己是第三个分析引擎。
 
 ## 四、账本格式（可复核性优先）
 
